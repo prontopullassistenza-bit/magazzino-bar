@@ -1,0 +1,1231 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Magazzino Bar</title>
+  <!-- Magazzino Bar - Versione definitiva sincronizzata su Supabase -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body {
+      -webkit-tap-highlight-color: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-zinc-100 text-zinc-900 min-h-screen pb-24">
+
+  <!-- SCHERMATA SOSPENSIONE SERVIZIO (KILL-SWITCH DEVELOPER) -->
+  <div id="serviceSuspendedOverlay" class="fixed inset-0 z-[80] bg-zinc-950 text-white hidden items-center justify-center p-6">
+    <div class="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
+      <div class="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 flex items-center justify-center mx-auto text-xl font-bold select-none"
+        onclick="registerTitleSecretTap()">
+        !
+      </div>
+      <div>
+        <h2 class="text-lg font-bold tracking-tight">Servizio temporaneamente sospeso</h2>
+        <p id="serviceSuspendedMessage" class="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+          L'accesso al magazzino è al momento disattivato. Contatta l'amministratore del sistema.
+        </p>
+      </div>
+      <p class="text-[11px] text-zinc-600 pt-2 border-t border-zinc-800/80">Magazzino Bar · Licenza Gestita</p>
+    </div>
+  </div>
+
+  <!-- MODALE SCELTA OPERATORE -->
+  <div id="operatorModal" class="fixed inset-0 z-50 bg-zinc-900/60 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl p-6 shadow-xl border border-zinc-200 max-h-[85vh] flex flex-col">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-bold text-zinc-900">Chi sta lavorando?</h2>
+          <p class="text-xs text-zinc-500 mt-1">Seleziona il tuo nome per registrare chi aggiorna le scorte.</p>
+        </div>
+        <button onclick="closeModal('operatorModal')" class="text-zinc-400 hover:text-zinc-700 text-xl leading-none px-1">&times;</button>
+      </div>
+      <div id="operatorList" class="mt-4 flex flex-wrap gap-2 overflow-y-auto flex-1"></div>
+      <form id="addOperatorForm" class="mt-4 pt-3 border-t border-zinc-100 flex gap-2">
+        <input id="newOperatorName" type="text" placeholder="Aggiungi nuovo nome..."
+          class="flex-1 px-3 py-2 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:border-zinc-900" />
+        <button type="submit"
+          class="px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+          + Aggiungi
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- HEADER FISSO -->
+  <header class="sticky top-0 z-30 bg-white border-b border-zinc-200">
+    <div class="max-w-3xl mx-auto px-4 pt-3 pb-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <h1 onclick="registerTitleSecretTap()" class="text-lg font-bold tracking-tight truncate select-none cursor-default">Magazzino Bar</h1>
+          <span id="liveBadge" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Live
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="openOperatorModal()"
+            class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-800 active:scale-95 transition">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span id="currentOperatorLabel" class="max-w-[110px] truncate">Seleziona nome</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- RICERCA E AGGIUNTA -->
+      <div class="mt-2.5 flex gap-2">
+        <div class="relative flex-1">
+          <input id="searchInput" type="search" oninput="renderProducts()" placeholder="Cerca prodotto, formato..."
+            class="w-full pl-3.5 pr-8 py-2 text-sm rounded-xl bg-zinc-100 border border-transparent focus:bg-white focus:border-zinc-900 focus:outline-none transition" />
+        </div>
+        <button onclick="openProductModal(null)"
+          class="shrink-0 px-3.5 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+          + Prodotto
+        </button>
+      </div>
+
+      <!-- FILTRI CATEGORIA & STATO -->
+      <div class="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5" id="categoryTabs"></div>
+    </div>
+  </header>
+
+  <!-- BANNER ERRORE DATABASE -->
+  <div id="errorBanner" class="hidden max-w-3xl mx-auto px-4 mt-4">
+    <div class="bg-rose-50 border border-rose-300 rounded-2xl p-4 text-sm text-rose-900">
+      <p class="font-bold">Errore connessione database</p>
+      <p id="errorBannerText" class="mt-1 text-xs font-mono break-all"></p>
+    </div>
+  </div>
+
+  <!-- CONTENUTO PRINCIPALE -->
+  <main class="max-w-3xl mx-auto px-4 pt-3 space-y-2.5" id="productsContainer">
+    <div class="bg-white rounded-2xl border border-zinc-200 p-8 text-center text-xs text-zinc-400">
+      Caricamento inventario...
+    </div>
+  </main>
+
+  <!-- BARRA INFERIORE -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-zinc-200 px-3 py-2.5">
+    <div class="max-w-3xl mx-auto grid grid-cols-3 gap-2">
+      <button onclick="toggleLowStockFilter()" id="btnFilterLow"
+        class="py-2.5 px-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-semibold active:scale-95 transition inline-flex items-center justify-center gap-1.5">
+        <span>In esaurimento</span>
+        <span id="lowStockBadge" class="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold leading-none">0</span>
+      </button>
+      <button onclick="openOrderModal()"
+        class="py-2.5 px-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold active:scale-95 transition inline-flex items-center justify-center gap-1.5">
+        <span>Ordine WhatsApp</span>
+        <span id="orderCountBadge" class="hidden px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold leading-none">0</span>
+      </button>
+      <button onclick="openHistoryModal()"
+        class="py-2.5 px-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-semibold active:scale-95 transition">
+        Storico
+      </button>
+    </div>
+  </nav>
+
+  <!-- MODALE AGGIUNGI / MODIFICA PRODOTTO -->
+  <div id="productModal" class="fixed inset-0 z-50 bg-zinc-900/60 backdrop-blur-sm hidden items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-md max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-zinc-100 shrink-0">
+        <h3 id="productModalTitle" class="text-base font-bold text-zinc-900">Nuovo prodotto</h3>
+        <button onclick="closeModal('productModal')" class="text-zinc-400 hover:text-zinc-700 text-xl leading-none px-1">&times;</button>
+      </div>
+
+      <form id="productForm" class="overflow-y-auto px-5 py-4 space-y-3 flex-1">
+        <input type="hidden" id="prodId" />
+        <div>
+          <label class="block text-xs font-semibold text-zinc-600 mb-1">Nome prodotto</label>
+          <input id="prodName" type="text" required placeholder="es. Coca-Cola vetro, Gin Mare, Peroni..."
+            class="w-full px-3 py-2 text-sm rounded-xl border border-zinc-300 focus:outline-none focus:border-zinc-900" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-zinc-600 mb-1">Categoria</label>
+            <select id="prodCategory" class="w-full px-2.5 py-2 text-sm rounded-xl border border-zinc-300 bg-white">
+              <option value="Bibite">Bibite</option>
+              <option value="Birre">Birre</option>
+              <option value="Alcolici">Alcolici</option>
+              <option value="Vini & Bollicine">Vini &amp; Bollicine</option>
+              <option value="Fusti">Fusti</option>
+              <option value="Caffetteria">Caffetteria</option>
+              <option value="Consumo & Pulizia">Consumo &amp; Pulizia</option>
+              <option value="Altro">Altro</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-zinc-600 mb-1">Formato</label>
+            <select id="prodFormat" onchange="syncFormatFields()" class="w-full px-2.5 py-2 text-sm rounded-xl border border-zinc-300 bg-white">
+              <option value="C24">C24 (Cassa 24)</option>
+              <option value="C12">C12 (Cassa 12)</option>
+              <option value="C10">C10 (Cassa 10)</option>
+              <option value="C6">C6 (Cassa 6)</option>
+              <option value="Z">Z (Pezzi singoli)</option>
+              <option value="B">B (Bottiglie / Bar)</option>
+              <option value="Fusto">Fusto</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5" id="qtyFieldsRow">
+          <div id="casseFieldWrap">
+            <label class="block text-xs font-semibold text-zinc-600 mb-1">Casse / Colli</label>
+            <input id="prodCasse" type="number" min="0" value="0"
+              class="w-full px-3 py-2 text-sm font-semibold rounded-xl border border-zinc-300 focus:outline-none focus:border-zinc-900" />
+          </div>
+          <div id="sfusiFieldWrap">
+            <label id="sfusiFieldLabel" class="block text-xs font-semibold text-zinc-600 mb-1">Pezzi sfusi</label>
+            <input id="prodSfusi" type="number" min="0" value="0"
+              class="w-full px-3 py-2 text-sm font-semibold rounded-xl border border-zinc-300 focus:outline-none focus:border-zinc-900" />
+          </div>
+        </div>
+
+        <div id="bottleStateWrap" class="hidden">
+          <label class="block text-xs font-semibold text-zinc-600 mb-1">Stato bottiglia aperta</label>
+          <select id="prodBottleState" class="w-full px-2.5 py-2 text-sm rounded-xl border border-zinc-300 bg-white">
+            <option value="">Nessuna aperta</option>
+            <option value="intera">Intera</option>
+            <option value="mezza">Mezza</option>
+            <option value="fine">In fine</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-2 pt-2">
+          <button type="button" id="deleteProdBtn" onclick="deleteProduct()"
+            class="hidden px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-semibold">
+            Elimina
+          </button>
+          <button type="submit"
+            class="flex-1 py-2.5 rounded-xl bg-zinc-900 text-white text-sm font-semibold active:scale-95 transition">
+            Salva prodotto
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODALE ORDINE WHATSAPP -->
+  <div id="orderModal" class="fixed inset-0 z-50 bg-zinc-900/60 backdrop-blur-sm hidden items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-zinc-100 shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-zinc-900">Lista Ordine Fornitori</h3>
+          <p class="text-xs text-zinc-500">Articoli in esaurimento precaricati in automatico. Regola le quantità.</p>
+        </div>
+        <button onclick="closeModal('orderModal')" class="text-zinc-400 hover:text-zinc-700 text-xl leading-none px-1">&times;</button>
+      </div>
+
+      <div class="overflow-y-auto px-5 py-3 space-y-3 flex-1">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" onclick="autoFillLowStockOrder()"
+            class="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-semibold active:scale-95 transition">
+            Ricarica in esaurimento
+          </button>
+          <button type="button" onclick="clearOrderList()"
+            class="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-600 text-xs font-semibold active:scale-95 transition">
+            Svuota lista
+          </button>
+        </div>
+
+        <div id="orderItemsList" class="divide-y divide-zinc-100 border border-zinc-200 rounded-2xl px-3 bg-white"></div>
+
+        <!-- AGGIUNGI ARTICOLO EXTRA ALL'ORDINE -->
+        <div class="flex gap-2">
+          <select id="addOrderProductSelect" class="flex-1 px-2.5 py-2 text-xs rounded-xl border border-zinc-300 bg-white"></select>
+          <button type="button" onclick="addSelectedProductToOrder()"
+            class="shrink-0 px-3 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold active:scale-95 transition">
+            + Aggiungi
+          </button>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wide text-zinc-400 mb-1">Anteprima messaggio WhatsApp</label>
+          <textarea id="orderWhatsappPreview" readonly rows="7"
+            class="w-full p-3 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-xl focus:outline-none text-zinc-800"></textarea>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-zinc-100 bg-white shrink-0">
+        <button onclick="copyOrderWhatsApp()"
+          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold active:scale-95 transition">
+          Copia ordine per WhatsApp
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODALE STORICO MOVIMENTI -->
+  <div id="historyModal" class="fixed inset-0 z-50 bg-zinc-900/60 backdrop-blur-sm hidden items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-zinc-100 shrink-0">
+        <div>
+          <h3 class="text-base font-bold text-zinc-900">Storico Movimenti</h3>
+          <p class="text-xs text-zinc-500">Ultimi 60 aggiornamenti registrati dal team.</p>
+        </div>
+        <button onclick="closeModal('historyModal')" class="text-zinc-400 hover:text-zinc-700 text-xl leading-none px-1">&times;</button>
+      </div>
+      <div id="historyList" class="overflow-y-auto px-5 py-3 divide-y divide-zinc-100 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- MODALE PIN DEVELOPER (NASCOSTA) -->
+  <div id="devPinModal" class="fixed inset-0 z-[90] bg-zinc-950/80 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-zinc-900 text-white w-full max-w-xs rounded-2xl p-6 shadow-2xl border border-zinc-800">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <h2 class="text-sm font-bold tracking-wide uppercase text-zinc-200">Console Developer</h2>
+        </div>
+        <button onclick="closeModal('devPinModal')" class="text-zinc-500 hover:text-zinc-200 text-xl leading-none px-1">&times;</button>
+      </div>
+      <p class="text-xs text-zinc-400 mt-1.5">Area riservata all'amministratore tecnico del sistema.</p>
+      <form id="devPinForm" class="mt-4 space-y-3">
+        <input id="devPinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="••••"
+          class="w-full text-center tracking-[0.5em] text-2xl font-bold py-3 rounded-xl bg-zinc-950 border border-zinc-700 text-white focus:outline-none focus:border-emerald-400" />
+        <p id="devPinError" class="hidden text-xs text-rose-400 font-medium text-center">PIN Developer non valido.</p>
+        <button type="submit"
+          class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-bold active:scale-95 transition">
+          Accedi come Developer
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODALE CONSOLE DEVELOPER (SUPER-ADMIN) -->
+  <div id="devConsoleModal" class="fixed inset-0 z-[90] bg-zinc-950/80 backdrop-blur-sm hidden items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-zinc-900 text-zinc-100 w-full sm:max-w-md max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-2xl border border-zinc-800 overflow-hidden">
+      <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-zinc-800 shrink-0">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <h3 class="text-base font-bold text-white">Developer · Magazzino Bar</h3>
+          </div>
+          <p class="text-[11px] text-zinc-400 mt-0.5">Controllo stato servizio condiviso con Turni Bar e backup inventario.</p>
+        </div>
+        <button onclick="closeModal('devConsoleModal')" class="text-zinc-400 hover:text-white text-xl leading-none px-1">&times;</button>
+      </div>
+      <div class="overflow-y-auto px-5 py-4 space-y-4 flex-1">
+        <div class="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-bold text-white">Stato Servizio &amp; Licenza</p>
+              <p class="text-[11px] text-zinc-400">Blocca o riattiva l'accesso al magazzino.</p>
+            </div>
+            <select id="devServiceStatus" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-zinc-900 border border-zinc-700 text-white">
+              <option value="active">ATTIVO</option>
+              <option value="suspended">SOSPESO</option>
+            </select>
+          </div>
+          <button type="button" onclick="saveDevServiceStatus()"
+            class="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold active:scale-95 transition">
+            Aggiorna stato servizio
+          </button>
+        </div>
+        <div class="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 space-y-2">
+          <p class="text-xs font-bold text-white">Backup Inventario</p>
+          <button type="button" onclick="exportMagazzinoBackupJson()"
+            class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold active:scale-95 transition">
+            Scarica Backup Magazzino (.json)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[70] hidden bg-zinc-900 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg"></div>
+
+  <script>
+    const SUPABASE_URL = 'https://ardoexgskfxgjrvulrjt.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_ErOtR1GfdJdozA1uo0d-TA_rJWdO_G2';
+
+    const DEFAULT_OPERATORS = ['Lorenzo', 'Andres', 'Alex', 'Simone R', 'Simone S', 'Fabrizio', 'Miriam', 'Massimo'];
+    const CATEGORIES = ['Tutte', 'Bibite', 'Birre', 'Alcolici', 'Vini & Bollicine', 'Fusti', 'Caffetteria', 'Consumo & Pulizia', 'Altro'];
+    const BOTTLE_STATES = ['', 'intera', 'mezza', 'fine'];
+    const BOTTLE_STATE_LABELS = { '': '—', 'intera': 'Intera', 'mezza': 'Mezza', 'fine': 'In fine' };
+
+    let db = null;
+    let products = [];
+    let operators = [];
+    let historyRows = [];
+    let selectedOperator = localStorage.getItem('magazzino_operatore') || '';
+    let activeCategory = 'Tutte';
+    let onlyLowStock = false;
+    let orderMap = {}; // prodId -> qty (colli/pezzi da ordinare)
+    let orderInitialized = false;
+
+    let isDeveloper = sessionStorage.getItem('turni_is_dev') === '1';
+    let devSettings = {
+      developer_pin: '1621',
+      service_status: 'active',
+      service_suspended_msg: "L'accesso al magazzino è al momento disattivato. Contatta l'amministratore del sistema."
+    };
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[m]);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2200);
+    }
+
+    function showError(msg) {
+      document.getElementById('errorBannerText').textContent = msg;
+      document.getElementById('errorBanner').classList.remove('hidden');
+    }
+
+    function openModal(id) {
+      const el = document.getElementById(id);
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function formatTimestamp(iso) {
+      if (!iso) return '';
+      try {
+        const d = new Date(iso);
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        return `${dd}/${mm} ${hh}:${min}`;
+      } catch {
+        return '';
+      }
+    }
+
+    // --- LOGICA SCORTE & ESAURIMENTO ---
+    function isCassaFormat(fmt) {
+      return /^C\d+$/i.test((fmt || '').trim());
+    }
+
+    function isBottleFormat(fmt) {
+      return (fmt || '').trim().toUpperCase() === 'B';
+    }
+
+    function isLowStock(p) {
+      const fmt = (p.formato || '').trim().toUpperCase();
+      const casse = Number(p.casse) || 0;
+      const sfusi = Number(p.sfusi) || 0;
+      const st = (p.stato_bottiglia || '').trim().toLowerCase();
+
+      if (isCassaFormat(fmt)) {
+        return casse <= 1;
+      }
+      if (isBottleFormat(fmt)) {
+        return casse === 0 && (sfusi <= 1 || st === 'fine' || st === 'mezza' || !st);
+      }
+      if (fmt === 'FUSTO') {
+        return casse <= 1 && sfusi === 0;
+      }
+      // Formato Z (pezzi singoli)
+      return (casse + sfusi) <= 2;
+    }
+
+    function suggestOrderQty(p) {
+      const fmt = (p.formato || '').trim().toUpperCase();
+      const casse = Number(p.casse) || 0;
+      const sfusi = Number(p.sfusi) || 0;
+      if (isCassaFormat(fmt)) return casse === 0 ? 2 : 1;
+      if (isBottleFormat(fmt)) return casse === 0 && sfusi === 0 ? 2 : 1;
+      if (fmt === 'FUSTO') return casse === 0 ? 2 : 1;
+      return (casse + sfusi) === 0 ? 6 : 3;
+    }
+
+    function getOrderUnitLabel(p) {
+      const fmt = (p.formato || '').trim().toUpperCase();
+      if (isCassaFormat(fmt)) return `casse (${fmt})`;
+      if (isBottleFormat(fmt)) return 'bottiglie';
+      if (fmt === 'FUSTO') return 'fusti';
+      return 'pz';
+    }
+
+    // --- INIT & SUPABASE ---
+    async function init() {
+      try {
+        if (!window.supabase) {
+          showError('Libreria Supabase non caricata. Ricarica la pagina.');
+          return;
+        }
+        db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        await Promise.all([loadDevSettings(), loadOperators(), loadProducts(), loadHistory()]);
+        setupRealtime();
+        renderCategoryTabs();
+        updateOperatorLabel();
+
+        if (!selectedOperator) {
+          openOperatorModal();
+        }
+      } catch (err) {
+        showError(err?.message || String(err));
+      }
+    }
+
+    async function loadDevSettings() {
+      try {
+        const { data } = await db.from('turni_impostazioni').select('*');
+        (data || []).forEach(row => {
+          devSettings[row.chiave] = row.valore;
+        });
+        applyServiceStatusGuard();
+      } catch {}
+    }
+
+    function applyServiceStatusGuard() {
+      const overlay = document.getElementById('serviceSuspendedOverlay');
+      const msgEl = document.getElementById('serviceSuspendedMessage');
+      if (!overlay) return;
+      const suspended = (devSettings.service_status || 'active').trim().toLowerCase() === 'suspended';
+      if (suspended && !isDeveloper) {
+        if (msgEl && devSettings.service_suspended_msg) {
+          msgEl.textContent = devSettings.service_suspended_msg;
+        }
+        overlay.classList.remove('hidden');
+        overlay.classList.add('flex');
+      } else {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+      }
+    }
+
+    async function loadOperators() {
+      const { data, error } = await db.from('operatori').select('*').order('nome', { ascending: true });
+      if (error) {
+        operators = DEFAULT_OPERATORS.map((nome, idx) => ({ id: idx + 1, nome }));
+        return;
+      }
+      if (!data || !data.length) {
+        const seed = DEFAULT_OPERATORS.map(nome => ({ nome }));
+        const ins = await db.from('operatori').insert(seed).select();
+        operators = ins.data || seed;
+      } else {
+        operators = data;
+      }
+    }
+
+    async function loadProducts() {
+      const { data, error } = await db
+        .from('prodotti')
+        .select('*')
+        .order('categoria', { ascending: true })
+        .order('nome', { ascending: true });
+      if (error) {
+        showError(error.message);
+        return;
+      }
+      document.getElementById('errorBanner').classList.add('hidden');
+      products = data || [];
+      if (!orderInitialized) {
+        products.filter(isLowStock).forEach(p => {
+          orderMap[p.id] = suggestOrderQty(p);
+        });
+        orderInitialized = true;
+      }
+      renderProducts();
+      updateBadges();
+    }
+
+    async function loadHistory() {
+      const { data } = await db
+        .from('storico')
+        .select('*')
+        .order('data', { ascending: false })
+        .limit(60);
+      historyRows = data || [];
+    }
+
+    function setupRealtime() {
+      db.channel('magazzino-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'prodotti' }, () => loadProducts())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'operatori' }, () => loadOperators().then(renderOperatorList))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'storico' }, () => {
+          loadHistory().then(() => {
+            if (!document.getElementById('historyModal').classList.contains('hidden')) renderHistoryList();
+          });
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'turni_impostazioni' }, () => loadDevSettings())
+        .subscribe();
+    }
+
+    // --- OPERATORI ---
+    function updateOperatorLabel() {
+      document.getElementById('currentOperatorLabel').textContent = selectedOperator || 'Seleziona nome';
+    }
+
+    function openOperatorModal() {
+      renderOperatorList();
+      openModal('operatorModal');
+    }
+
+    function renderOperatorList() {
+      const box = document.getElementById('operatorList');
+      box.innerHTML = operators.map(op => {
+        const active = op.nome === selectedOperator
+          ? 'bg-zinc-900 text-white border-zinc-900'
+          : 'bg-zinc-50 text-zinc-800 border-zinc-200 hover:bg-zinc-100';
+        return `
+          <button type="button" onclick="selectOperator('${esc(op.nome)}')"
+            class="px-3.5 py-2 rounded-xl border text-xs font-semibold active:scale-95 transition ${active}">
+            ${esc(op.nome)}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectOperator(name) {
+      selectedOperator = name;
+      localStorage.setItem('magazzino_operatore', name);
+      updateOperatorLabel();
+      closeModal('operatorModal');
+      showToast(`Operatore: ${name}`);
+    }
+
+    document.getElementById('addOperatorForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const input = document.getElementById('newOperatorName');
+      const nome = input.value.trim();
+      if (!nome || !db) return;
+      if (!operators.some(o => o.nome.toLowerCase() === nome.toLowerCase())) {
+        const { error } = await db.from('operatori').insert({ nome });
+        if (error) { showToast('Errore aggiunta operatore'); return; }
+        await loadOperators();
+      }
+      input.value = '';
+      selectOperator(nome);
+    });
+
+    function ensureOperator() {
+      if (!selectedOperator) {
+        showToast('Seleziona prima chi sei in alto a destra');
+        openOperatorModal();
+        return false;
+      }
+      return true;
+    }
+
+    // --- FILTRI & RENDER PRODOTTI ---
+    function renderCategoryTabs() {
+      const box = document.getElementById('categoryTabs');
+      box.innerHTML = CATEGORIES.map(cat => {
+        const active = cat === activeCategory
+          ? 'bg-zinc-900 text-white'
+          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200';
+        return `
+          <button onclick="setCategory('${esc(cat)}')"
+            class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold transition ${active}">
+            ${esc(cat)}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function setCategory(cat) {
+      activeCategory = cat;
+      renderCategoryTabs();
+      renderProducts();
+    }
+
+    function toggleLowStockFilter() {
+      onlyLowStock = !onlyLowStock;
+      const btn = document.getElementById('btnFilterLow');
+      btn.className = onlyLowStock
+        ? 'py-2.5 px-2 rounded-xl bg-amber-500 text-zinc-950 text-xs font-bold active:scale-95 transition inline-flex items-center justify-center gap-1.5'
+        : 'py-2.5 px-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-xs font-semibold active:scale-95 transition inline-flex items-center justify-center gap-1.5';
+      renderProducts();
+    }
+
+    function updateBadges() {
+      const lowCount = products.filter(isLowStock).length;
+      document.getElementById('lowStockBadge').textContent = lowCount;
+
+      const orderCount = Object.values(orderMap).filter(q => q > 0).length;
+      const orderBadge = document.getElementById('orderCountBadge');
+      if (orderCount > 0) {
+        orderBadge.textContent = orderCount;
+        orderBadge.classList.remove('hidden');
+      } else {
+        orderBadge.classList.add('hidden');
+      }
+    }
+
+    function renderProducts() {
+      const container = document.getElementById('productsContainer');
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+
+      const filtered = products.filter(p => {
+        if (activeCategory !== 'Tutte' && (p.categoria || 'Altro') !== activeCategory) return false;
+        if (onlyLowStock && !isLowStock(p)) return false;
+        if (q) {
+          const hay = `${p.nome} ${p.categoria} ${p.formato}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl border border-zinc-200 p-8 text-center space-y-2">
+            <p class="text-sm font-bold text-zinc-900">Nessun prodotto trovato</p>
+            <p class="text-xs text-zinc-500">Prova a cambiare filtro o aggiungi un nuovo prodotto con "+ Prodotto".</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(p => {
+        const low = isLowStock(p);
+        const fmt = (p.formato || 'Z').toUpperCase();
+        const casse = Number(p.casse) || 0;
+        const sfusi = Number(p.sfusi) || 0;
+        const st = (p.stato_bottiglia || '').trim().toLowerCase();
+        const inOrderQty = orderMap[p.id] || 0;
+
+        let controlsHTML = '';
+        if (isCassaFormat(fmt) || fmt === 'FUSTO') {
+          const unitLbl = fmt === 'FUSTO' ? 'Fusti' : 'Casse';
+          controlsHTML = `
+            <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-zinc-100">
+              <div class="bg-zinc-50 border border-zinc-200 rounded-xl p-2 flex items-center justify-between">
+                <div>
+                  <p class="text-[10px] font-bold uppercase text-zinc-400">${unitLbl} (${esc(fmt)})</p>
+                  <p class="text-base font-bold text-zinc-900 tabular-nums">${casse}</p>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button onclick="adjustStock(${p.id}, 'casse', -1)"
+                    class="w-8 h-8 rounded-lg bg-white border border-zinc-300 font-bold text-zinc-800 active:scale-95 transition">−</button>
+                  <button onclick="adjustStock(${p.id}, 'casse', 1)"
+                    class="w-8 h-8 rounded-lg bg-zinc-900 text-white font-bold active:scale-95 transition">+</button>
+                </div>
+              </div>
+              <div class="bg-zinc-50 border border-zinc-200 rounded-xl p-2 flex items-center justify-between">
+                <div>
+                  <p class="text-[10px] font-bold uppercase text-zinc-400">Sfusi (pz)</p>
+                  <p class="text-base font-bold text-zinc-900 tabular-nums">${sfusi}</p>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button onclick="adjustStock(${p.id}, 'sfusi', -1)"
+                    class="w-8 h-8 rounded-lg bg-white border border-zinc-300 font-bold text-zinc-800 active:scale-95 transition">−</button>
+                  <button onclick="adjustStock(${p.id}, 'sfusi', 1)"
+                    class="w-8 h-8 rounded-lg bg-zinc-900 text-white font-bold active:scale-95 transition">+</button>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (isBottleFormat(fmt)) {
+          const stateBadge = st
+            ? `<span class="px-2 py-0.5 rounded-md text-[11px] font-bold ${st === 'fine' ? 'bg-rose-100 text-rose-800' : st === 'mezza' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-50 text-emerald-700'}">${BOTTLE_STATE_LABELS[st] || esc(st)}</span>`
+            : `<span class="text-xs text-zinc-400">Nessuna aperta</span>`;
+
+          controlsHTML = `
+            <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-zinc-100">
+              <div class="bg-zinc-50 border border-zinc-200 rounded-xl p-2 flex items-center justify-between">
+                <div>
+                  <p class="text-[10px] font-bold uppercase text-zinc-400">Bottiglie chiuse</p>
+                  <p class="text-base font-bold text-zinc-900 tabular-nums">${sfusi}</p>
+                </div>
+                <div class="flex items-center gap-1">
+                  <button onclick="adjustStock(${p.id}, 'sfusi', -1)"
+                    class="w-8 h-8 rounded-lg bg-white border border-zinc-300 font-bold text-zinc-800 active:scale-95 transition">−</button>
+                  <button onclick="adjustStock(${p.id}, 'sfusi', 1)"
+                    class="w-8 h-8 rounded-lg bg-zinc-900 text-white font-bold active:scale-95 transition">+</button>
+                </div>
+              </div>
+              <button onclick="cycleBottleState(${p.id})"
+                class="bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 rounded-xl p-2 text-left flex flex-col justify-between active:scale-95 transition">
+                <p class="text-[10px] font-bold uppercase text-zinc-400">Bottiglia aperta (tocca)</p>
+                <div class="mt-0.5">${stateBadge}</div>
+              </button>
+            </div>
+          `;
+        } else {
+          const totalPz = casse + sfusi;
+          controlsHTML = `
+            <div class="mt-3 pt-3 border-t border-zinc-100">
+              <div class="bg-zinc-50 border border-zinc-200 rounded-xl p-2.5 flex items-center justify-between">
+                <div>
+                  <p class="text-[10px] font-bold uppercase text-zinc-400">Quantità disponibile (Z)</p>
+                  <p class="text-base font-bold text-zinc-900 tabular-nums">${totalPz} pz</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="adjustStock(${p.id}, 'sfusi', -1)"
+                    class="w-9 h-9 rounded-lg bg-white border border-zinc-300 font-bold text-zinc-800 active:scale-95 transition">−</button>
+                  <button onclick="adjustStock(${p.id}, 'sfusi', 1)"
+                    class="w-9 h-9 rounded-lg bg-zinc-900 text-white font-bold active:scale-95 transition">+</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <article class="bg-white rounded-2xl border ${low ? 'border-amber-300 ring-1 ring-amber-200' : 'border-zinc-200'} p-3.5 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <h2 class="text-sm font-bold text-zinc-900 truncate">${esc(p.nome)}</h2>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">${esc(fmt)}</span>
+                  ${low ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">In esaurimento</span>' : ''}
+                </div>
+                <p class="text-[11px] text-zinc-400 mt-0.5">
+                  ${esc(p.categoria || 'Altro')}${p.ultimo_operatore ? ` · Agg. da <b class="text-zinc-600">${esc(p.ultimo_operatore)}</b> ${formatTimestamp(p.ultimo_aggiornamento)}` : ''}
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="quickAddOrder(${p.id})"
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${inOrderQty > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100'}">
+                  ${inOrderQty > 0 ? `Ordine: ${inOrderQty}` : '+ Ordina'}
+                </button>
+                <button onclick="openProductModal(${p.id})"
+                  class="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-[11px] font-semibold">
+                  Modifica
+                </button>
+              </div>
+            </div>
+            ${controlsHTML}
+          </article>
+        `;
+      }).join('');
+    }
+
+    // --- AGGIORNAMENTO RAPIDO SCORTE + STORICO ---
+    async function adjustStock(prodId, field, delta) {
+      if (!ensureOperator() || !db) return;
+      const p = products.find(x => x.id === prodId);
+      if (!p) return;
+
+      const currentVal = Number(p[field]) || 0;
+      const nextVal = Math.max(0, currentVal + delta);
+      if (nextVal === currentVal) return;
+
+      p[field] = nextVal;
+      p.ultimo_operatore = selectedOperator;
+      p.ultimo_aggiornamento = new Date().toISOString();
+
+      if (isLowStock(p) && !orderMap[p.id]) {
+        orderMap[p.id] = suggestOrderQty(p);
+      }
+
+      renderProducts();
+      updateBadges();
+
+      const labelField = field === 'casse' ? 'casse' : 'pezzi sfusi';
+      const detail = `${delta > 0 ? '+1' : '-1'} ${labelField} (${currentVal} → ${nextVal})`;
+
+      const { error } = await db.from('prodotti').update({
+        [field]: nextVal,
+        ultimo_operatore: selectedOperator,
+        ultimo_aggiornamento: p.ultimo_aggiornamento
+      }).eq('id', prodId);
+
+      if (error) {
+        showToast('Errore salvataggio: ' + error.message);
+        await loadProducts();
+        return;
+      }
+
+      await db.from('storico').insert({
+        prodotto: p.nome,
+        operatore: selectedOperator,
+        dettaglio: detail,
+        data: p.ultimo_aggiornamento
+      });
+    }
+
+    async function cycleBottleState(prodId) {
+      if (!ensureOperator() || !db) return;
+      const p = products.find(x => x.id === prodId);
+      if (!p) return;
+
+      const cur = (p.stato_bottiglia || '').trim().toLowerCase();
+      const idx = BOTTLE_STATES.indexOf(cur);
+      const next = BOTTLE_STATES[(idx + 1) % BOTTLE_STATES.length];
+
+      p.stato_bottiglia = next;
+      p.ultimo_operatore = selectedOperator;
+      p.ultimo_aggiornamento = new Date().toISOString();
+
+      if (isLowStock(p) && !orderMap[p.id]) {
+        orderMap[p.id] = suggestOrderQty(p);
+      }
+
+      renderProducts();
+      updateBadges();
+
+      const { error } = await db.from('prodotti').update({
+        stato_bottiglia: next,
+        ultimo_operatore: selectedOperator,
+        ultimo_aggiornamento: p.ultimo_aggiornamento
+      }).eq('id', prodId);
+
+      if (error) {
+        showToast('Errore aggiornamento stato');
+        await loadProducts();
+        return;
+      }
+
+      await db.from('storico').insert({
+        prodotto: p.nome,
+        operatore: selectedOperator,
+        dettaglio: `Bottiglia aperta: ${BOTTLE_STATE_LABELS[next] || 'nessuna'}`,
+        data: p.ultimo_aggiornamento
+      });
+    }
+
+    // --- MODALE AGGIUNGI / MODIFICA PRODOTTO ---
+    function syncFormatFields() {
+      const fmt = document.getElementById('prodFormat').value;
+      const isB = isBottleFormat(fmt);
+      const isZ = fmt === 'Z';
+      document.getElementById('casseFieldWrap').classList.toggle('hidden', isB || isZ);
+      document.getElementById('bottleStateWrap').classList.toggle('hidden', !isB);
+      document.getElementById('sfusiFieldLabel').textContent = isB ? 'Bottiglie chiuse' : isZ ? 'Quantità pezzi (Z)' : 'Pezzi sfusi';
+    }
+
+    function openProductModal(prodId) {
+      const delBtn = document.getElementById('deleteProdBtn');
+      if (prodId) {
+        const p = products.find(x => x.id === prodId);
+        if (!p) return;
+        document.getElementById('productModalTitle').textContent = 'Modifica prodotto';
+        document.getElementById('prodId').value = p.id;
+        document.getElementById('prodName').value = p.nome;
+        document.getElementById('prodCategory').value = p.categoria || 'Bibite';
+        document.getElementById('prodFormat').value = p.formato || 'C24';
+        document.getElementById('prodCasse').value = Number(p.casse) || 0;
+        document.getElementById('prodSfusi').value = Number(p.sfusi) || 0;
+        document.getElementById('prodBottleState').value = (p.stato_bottiglia || '').toLowerCase();
+        delBtn.classList.remove('hidden');
+      } else {
+        document.getElementById('productModalTitle').textContent = 'Nuovo prodotto';
+        document.getElementById('prodId').value = '';
+        document.getElementById('prodName').value = '';
+        document.getElementById('prodCategory').value = activeCategory !== 'Tutte' ? activeCategory : 'Bibite';
+        document.getElementById('prodFormat').value = 'C24';
+        document.getElementById('prodCasse').value = 0;
+        document.getElementById('prodSfusi').value = 0;
+        document.getElementById('prodBottleState').value = '';
+        delBtn.classList.add('hidden');
+      }
+      syncFormatFields();
+      openModal('productModal');
+    }
+
+    document.getElementById('productForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!ensureOperator() || !db) return;
+
+      const id = document.getElementById('prodId').value;
+      const fmt = document.getElementById('prodFormat').value;
+      const isB = isBottleFormat(fmt);
+      const isZ = fmt === 'Z';
+
+      const payload = {
+        nome: document.getElementById('prodName').value.trim(),
+        categoria: document.getElementById('prodCategory').value,
+        formato: fmt,
+        casse: (isB || isZ) ? 0 : Math.max(0, Number(document.getElementById('prodCasse').value) || 0),
+        sfusi: Math.max(0, Number(document.getElementById('prodSfusi').value) || 0),
+        stato_bottiglia: isB ? document.getElementById('prodBottleState').value : '',
+        ultimo_operatore: selectedOperator,
+        ultimo_aggiornamento: new Date().toISOString()
+      };
+      if (!payload.nome) return;
+
+      if (id) {
+        const { error } = await db.from('prodotti').update(payload).eq('id', Number(id));
+        if (error) { showToast('Errore: ' + error.message); return; }
+        await db.from('storico').insert({
+          prodotto: payload.nome,
+          operatore: selectedOperator,
+          dettaglio: 'Scheda prodotto aggiornata',
+          data: payload.ultimo_aggiornamento
+        });
+        showToast('Prodotto aggiornato');
+      } else {
+        const { error } = await db.from('prodotti').insert(payload);
+        if (error) { showToast('Errore: ' + error.message); return; }
+        await db.from('storico').insert({
+          prodotto: payload.nome,
+          operatore: selectedOperator,
+          dettaglio: 'Nuovo prodotto inserito',
+          data: payload.ultimo_aggiornamento
+        });
+        showToast('Prodotto aggiunto');
+      }
+
+      closeModal('productModal');
+      await loadProducts();
+    });
+
+    async function deleteProduct() {
+      const id = document.getElementById('prodId').value;
+      if (!id || !db) return;
+      const p = products.find(x => x.id === Number(id));
+      if (!confirm(`Eliminare "${p?.nome || 'questo prodotto'}" dal magazzino?`)) return;
+
+      await db.from('prodotti').delete().eq('id', Number(id));
+      delete orderMap[Number(id)];
+      if (p) {
+        await db.from('storico').insert({
+          prodotto: p.nome,
+          operatore: selectedOperator || 'Operatore',
+          dettaglio: 'Prodotto eliminato',
+          data: new Date().toISOString()
+        });
+      }
+      closeModal('productModal');
+      await loadProducts();
+      showToast('Prodotto eliminato');
+    }
+
+    // --- ORDINI WHATSAPP ---
+    function quickAddOrder(prodId) {
+      const p = products.find(x => x.id === prodId);
+      if (!p) return;
+      if (orderMap[prodId] > 0) {
+        delete orderMap[prodId];
+        showToast('Rimosso dalla lista ordine');
+      } else {
+        orderMap[prodId] = suggestOrderQty(p);
+        showToast('Aggiunto alla lista ordine');
+      }
+      renderProducts();
+      updateBadges();
+    }
+
+    function openOrderModal() {
+      renderOrderModal();
+      openModal('orderModal');
+    }
+
+    function autoFillLowStockOrder() {
+      products.filter(isLowStock).forEach(p => {
+        if (!orderMap[p.id]) orderMap[p.id] = suggestOrderQty(p);
+      });
+      renderOrderModal();
+      renderProducts();
+      updateBadges();
+      showToast('Articoli in esaurimento aggiunti');
+    }
+
+    function clearOrderList() {
+      orderMap = {};
+      renderOrderModal();
+      renderProducts();
+      updateBadges();
+    }
+
+    function changeOrderQty(prodId, delta) {
+      const next = (orderMap[prodId] || 0) + delta;
+      if (next <= 0) delete orderMap[prodId];
+      else orderMap[prodId] = next;
+      renderOrderModal();
+      renderProducts();
+      updateBadges();
+    }
+
+    function addSelectedProductToOrder() {
+      const sel = document.getElementById('addOrderProductSelect');
+      const prodId = Number(sel.value);
+      if (!prodId) return;
+      const p = products.find(x => x.id === prodId);
+      orderMap[prodId] = (orderMap[prodId] || 0) + (p ? suggestOrderQty(p) : 1);
+      renderOrderModal();
+      renderProducts();
+      updateBadges();
+    }
+
+    function renderOrderModal() {
+      const listEl = document.getElementById('orderItemsList');
+      const selEl = document.getElementById('addOrderProductSelect');
+
+      selEl.innerHTML = products.map(p =>
+        `<option value="${p.id}">${esc(p.nome)} (${esc(p.formato || 'Z')})</option>`
+      ).join('');
+
+      const activeItems = products.filter(p => (orderMap[p.id] || 0) > 0);
+      if (!activeItems.length) {
+        listEl.innerHTML = `<p class="text-xs text-zinc-400 text-center py-6">Nessun articolo selezionato per l'ordine.</p>`;
+      } else {
+        listEl.innerHTML = activeItems.map(p => {
+          const qty = orderMap[p.id];
+          return `
+            <div class="py-2.5 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-zinc-900 truncate">${esc(p.nome)}</p>
+                <p class="text-[11px] text-zinc-400">${esc(p.categoria)} · ${esc(getOrderUnitLabel(p))}</p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="changeOrderQty(${p.id}, -1)"
+                  class="w-7 h-7 rounded-lg bg-zinc-100 hover:bg-zinc-200 font-bold text-xs">−</button>
+                <span class="w-6 text-center text-xs font-bold tabular-nums">${qty}</span>
+                <button type="button" onclick="changeOrderQty(${p.id}, 1)"
+                  class="w-7 h-7 rounded-lg bg-zinc-900 text-white font-bold text-xs">+</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const today = new Date();
+      const dateStr = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}`;
+      const lines = [`*ORDINE BAR (${dateStr})*`, ''];
+      if (!activeItems.length) {
+        lines.push('Nessun articolo selezionato.');
+      } else {
+        activeItems.forEach(p => {
+          lines.push(`• ${orderMap[p.id]}x ${p.nome} [${p.formato || 'Z'}]`);
+        });
+      }
+      document.getElementById('orderWhatsappPreview').value = lines.join('
+');
+    }
+
+    async function copyOrderWhatsApp() {
+      const txt = document.getElementById('orderWhatsappPreview').value;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('Ordine copiato! Incollalo su WhatsApp');
+      } catch {
+        document.getElementById('orderWhatsappPreview').select();
+        document.execCommand('copy');
+        showToast('Ordine copiato!');
+      }
+    }
+
+    // --- STORICO ---
+    function openHistoryModal() {
+      loadHistory().then(() => {
+        renderHistoryList();
+        openModal('historyModal');
+      });
+    }
+
+    function renderHistoryList() {
+      const box = document.getElementById('historyList');
+      if (!historyRows.length) {
+        box.innerHTML = `<p class="text-xs text-zinc-400 text-center py-8">Nessun movimento registrato.</p>`;
+        return;
+      }
+      box.innerHTML = historyRows.map(r => `
+        <div class="py-2.5 flex items-start justify-between gap-2 text-xs">
+          <div class="min-w-0">
+            <p class="font-bold text-zinc-900 truncate">${esc(r.prodotto)}</p>
+            <p class="text-zinc-600">${esc(r.dettaglio)}</p>
+          </div>
+          <div class="text-right shrink-0">
+            <p class="font-semibold text-zinc-800">${esc(r.operatore)}</p>
+            <p class="text-[10px] text-zinc-400">${formatTimestamp(r.data)}</p>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // --- CONSOLE DEVELOPER NASCOSTA (5 TAP SUL TITOLO + PIN 1621) ---
+    let titleTapCount = 0;
+    let titleTapTimer = null;
+
+    function registerTitleSecretTap() {
+      titleTapCount++;
+      clearTimeout(titleTapTimer);
+      titleTapTimer = setTimeout(() => { titleTapCount = 0; }, 1800);
+      if (titleTapCount >= 5) {
+        titleTapCount = 0;
+        clearTimeout(titleTapTimer);
+        if (isDeveloper) {
+          openDevConsoleModal();
+        } else {
+          document.getElementById('devPinInput').value = '';
+          document.getElementById('devPinError').classList.add('hidden');
+          openModal('devPinModal');
+          setTimeout(() => document.getElementById('devPinInput').focus(), 80);
+        }
+      }
+    }
+
+    document.getElementById('devPinForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const val = document.getElementById('devPinInput').value.trim();
+      const expected = (devSettings.developer_pin || '1621').trim();
+      if (val === expected) {
+        isDeveloper = true;
+        sessionStorage.setItem('turni_is_dev', '1');
+        closeModal('devPinModal');
+        applyServiceStatusGuard();
+        openDevConsoleModal();
+      } else {
+        document.getElementById('devPinError').classList.remove('hidden');
+        document.getElementById('devPinInput').value = '';
+        document.getElementById('devPinInput').focus();
+      }
+    });
+
+    function openDevConsoleModal() {
+      if (!isDeveloper) return;
+      document.getElementById('devServiceStatus').value = (devSettings.service_status || 'active').trim();
+      openModal('devConsoleModal');
+    }
+
+    async function saveDevServiceStatus() {
+      if (!isDeveloper || !db) return;
+      const st = document.getElementById('devServiceStatus').value;
+      const { error } = await db.from('turni_impostazioni').upsert(
+        { chiave: 'service_status', valore: st },
+        { onConflict: 'chiave' }
+      );
+      if (error) { showToast('Errore: ' + error.message); return; }
+      await loadDevSettings();
+      closeModal('devConsoleModal');
+      showToast('Stato servizio aggiornato');
+    }
+
+    async function exportMagazzinoBackupJson() {
+      if (!isDeveloper || !db) return;
+      const [prodRes, opRes, stoRes] = await Promise.all([
+        db.from('prodotti').select('*').order('id', { ascending: true }),
+        db.from('operatori').select('*').order('id', { ascending: true }),
+        db.from('storico').select('*').order('id', { ascending: true })
+      ]);
+      const payload = {
+        exported_at: new Date().toISOString(),
+        app: 'Magazzino Bar',
+        prodotti: prodRes.data || [],
+        operatori: opRes.data || [],
+        storico: stoRes.data || []
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `backup-magazzino-bar-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Backup Magazzino scaricato!');
+    }
+
+    init();
+  </script>
+</body>
+</html>
